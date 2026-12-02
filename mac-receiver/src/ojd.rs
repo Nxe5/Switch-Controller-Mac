@@ -5,10 +5,9 @@
 //! own docs) and drive a single virtual gamepad feed with `Frame` lines translated from
 //! `ControllerState` packets.
 //!
-//! Setup, once, with OJD installed and running:
-//!   ojd access enable
-//!   ojd access grant --token switch-lite --scope control      (prints a token, copy it)
-//!   export OJD_TOKEN=ojd_...
+//! Setup, once, with OJD installed and running (via its own menu-bar UI — no bundled CLI
+//! on PATH in the distributed app): enable the SDK Endpoint, grant this app's token a
+//! Control scope, then `export OJD_TOKEN=` the printed token.
 
 use crate::protocol::{button, ControllerState};
 use hmac::{Hmac, Mac};
@@ -51,14 +50,16 @@ impl OjdFeed {
             return Err(format!("handshake refused: {welcome}"));
         }
 
-        // GameControllerCompatible (not Generic/SDLCompatible) is the persona Apple's
-        // GCController framework actually lists — apps that check GameController first and
-        // only fall back to raw HID for unrecognized devices (nxnative among them) need this
-        // to pick the pad up immediately instead of treating it as an unknown HID gamepad.
+        // GameControllerCompatible is the persona that's actually meant to be listed by
+        // Apple's GCController framework, but as of OJD 0.6.0-alpha.3 its live input values
+        // never reach GCController for a software-driven feed (verified directly against
+        // OJD's own `ojd virtual feed` CLI, independent of our client — filed upstream).
+        // SDLCompatible is OJD's best-tested, Automatic-selected persona; it won't show up
+        // via GCController, but apps with a raw-HID fallback (nxnative included) read it.
         feed.write_line(&serde_json::json!({
             "apiVersion": API_VERSION,
             "kind": "FeedRequest",
-            "as": "GameControllerCompatible",
+            "as": "SDLCompatible",
         }))?;
 
         let session = feed.read_line()?;
@@ -122,24 +123,26 @@ impl OjdFeed {
     }
 }
 
-/// Runs `ojd --json access status` and pulls out `socketPath`.
+/// The endpoint socket's path is fixed by OJD's own spec (docs/development/public-endpoint-design.md):
+/// `$(getconf DARWIN_USER_TEMP_DIR)com.openjoystickdriver.endpoint.sock`. Computed directly
+/// rather than shelling out to an `ojd` CLI, since the GUI app doesn't put one on PATH.
 pub fn discover_socket_path() -> Result<String, String> {
-    let output = Command::new("ojd")
-        .args(["--json", "access", "status"])
+    let output = Command::new("getconf")
+        .arg("DARWIN_USER_TEMP_DIR")
         .output()
-        .map_err(|e| format!("could not run `ojd access status`: {e}"))?;
+        .map_err(|e| format!("could not run getconf: {e}"))?;
     if !output.status.success() {
+        return Err("getconf DARWIN_USER_TEMP_DIR failed".to_string());
+    }
+    let dir = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let path = format!("{dir}com.openjoystickdriver.endpoint.sock");
+    if !std::path::Path::new(&path).exists() {
         return Err(format!(
-            "`ojd access status` failed: {}",
-            String::from_utf8_lossy(&output.stderr)
+            "no socket at {path} — enable the SDK Endpoint in OpenJoystickDriver's own \
+             settings and grant this app a Control-scope token first"
         ));
     }
-    let parsed: serde_json::Value =
-        serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
-    parsed["socketPath"]
-        .as_str()
-        .map(str::to_owned)
-        .ok_or_else(|| "no socketPath in `ojd access status` output".to_string())
+    Ok(path)
 }
 
 /// HMAC-SHA256, keyed with SHA256(token), of the four newline-terminated lines the endpoint
