@@ -93,6 +93,7 @@ fn main() {
     let mut zeroed_after_timeout = true; // avoid spamming zero-frames every idle tick
     let mut feed: Option<ojd::OjdFeed> = None;
     let mut last_frame_sent = Instant::now() - Duration::from_secs(10);
+    let mut last_sent_state = ControllerState::default();
     let mut feed_connected = false;
 
     let mut buf = [0u8; 64];
@@ -153,7 +154,14 @@ fn main() {
         }
 
         if args.feed {
-            service_feed(&args, &mut feed, &last_state, &mut last_frame_sent, &mut feed_connected);
+            service_feed(
+                &args,
+                &mut feed,
+                &last_state,
+                &mut last_frame_sent,
+                &mut last_sent_state,
+                &mut feed_connected,
+            );
         }
     }
 }
@@ -163,6 +171,7 @@ fn service_feed(
     feed: &mut Option<ojd::OjdFeed>,
     state: &ControllerState,
     last_frame_sent: &mut Instant,
+    last_sent_state: &mut ControllerState,
     feed_connected: &mut bool,
 ) {
     if feed.is_none() {
@@ -187,7 +196,12 @@ fn service_feed(
         }
     }
 
-    if last_frame_sent.elapsed() > Duration::from_millis(500) {
+    // Send the moment the state changes (so a tap shorter than the keepalive interval is
+    // never missed), and otherwise still resend periodically, well under OJD's 2-second
+    // idle timeout, so the feed doesn't get dropped while nothing is pressed.
+    let changed = *state != *last_sent_state;
+    let due = last_frame_sent.elapsed() > Duration::from_millis(500);
+    if changed || due {
         if let Some(f) = feed {
             if let Err(e) = f.send_frame(state) {
                 eprintln!("lost OJD feed: {e}");
@@ -197,6 +211,7 @@ fn service_feed(
                 return;
             }
             *last_frame_sent = Instant::now();
+            *last_sent_state = *state;
             while let Ok(Some(event)) = f.try_read_event() {
                 if event["kind"] == "RumbleCommand" {
                     if args.print {
