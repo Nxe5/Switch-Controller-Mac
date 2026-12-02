@@ -1,0 +1,21 @@
+[package]
+name = "switch-lite-controller"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "switch_lite_controller"
+path = "src/lib.rs"
+
+[[bin]]
+name = "mac-receiver"
+path = "src/main.rs"
+
+[[bin]]
+name = "switch-sim"
+path = "src/bin/switch_sim.rs"
+
+[dependencies]
+serde_json = "1"
+hmac = "0.12"
+sha2 = "0.10"

@@ -1,0 +1,7 @@
+/mac-receiver/target/
+/mac-app/.build/
+/switch-client/build/
+/switch-client/*.nro
+/switch-client/*.nacp
+/switch-client/*.elf
+.DS_Store
