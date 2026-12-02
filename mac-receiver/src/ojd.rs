@@ -51,10 +51,14 @@ impl OjdFeed {
             return Err(format!("handshake refused: {welcome}"));
         }
 
+        // GameControllerCompatible (not Generic/SDLCompatible) is the persona Apple's
+        // GCController framework actually lists — apps that check GameController first and
+        // only fall back to raw HID for unrecognized devices (nxnative among them) need this
+        // to pick the pad up immediately instead of treating it as an unknown HID gamepad.
         feed.write_line(&serde_json::json!({
             "apiVersion": API_VERSION,
             "kind": "FeedRequest",
-            "as": "Generic",
+            "as": "GameControllerCompatible",
         }))?;
 
         let session = feed.read_line()?;
