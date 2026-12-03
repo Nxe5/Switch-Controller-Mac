@@ -16,7 +16,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::process::Command;
 
-const API_VERSION: &str = "openjoystickdriver/v1alpha3";
+const API_VERSION: &str = "openjoystickdriver/v1alpha4";
 
 pub struct OjdFeed {
     stream: UnixStream,
@@ -50,16 +50,15 @@ impl OjdFeed {
             return Err(format!("handshake refused: {welcome}"));
         }
 
-        // GameControllerCompatible is the persona that's actually meant to be listed by
-        // Apple's GCController framework, but as of OJD 0.6.0-alpha.3 its live input values
-        // never reach GCController for a software-driven feed (verified directly against
-        // OJD's own `ojd virtual feed` CLI, independent of our client — filed upstream).
-        // SDLCompatible is OJD's best-tested, Automatic-selected persona; it won't show up
-        // via GCController, but apps with a raw-HID fallback (nxnative included) read it.
+        // GameControllerCompatible is the persona Apple's GCController framework actually
+        // lists. It was broken for a software-driven feed as of 0.6.0-alpha.3 (filed
+        // upstream as OpenJoystickDriver#86) - live input never reached GCController or even
+        // raw IOHID callbacks. Confirmed fixed on 0.6.2: a raw IOHIDManager probe now shows
+        // live button/stick/hat values matching real Switch input in real time.
         feed.write_line(&serde_json::json!({
             "apiVersion": API_VERSION,
             "kind": "FeedRequest",
-            "as": "SDLCompatible",
+            "as": "GameControllerCompatible",
         }))?;
 
         let session = feed.read_line()?;
