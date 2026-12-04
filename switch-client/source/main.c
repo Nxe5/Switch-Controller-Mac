@@ -154,6 +154,7 @@ int main(int argc, char *argv[]) {
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     padInitializeDefault(&pad);
     appletSetScreenShotPermission(0);
+    lblInitialize();
 
     u8 ipBlocks[4] = { 192, 168, 1, 255 };
     u8 currentBlock = 0;
@@ -240,6 +241,7 @@ int main(int argc, char *argv[]) {
     }
 
     printf("\x1b[16;1HPaired. Streaming input, press +/- together to quit.");
+    printf("\x1b[17;1HHold L3+R3 (press both sticks) to toggle the screen off/on.");
     consoleUpdate(NULL);
 
     struct sockaddr_in remote;
@@ -248,11 +250,26 @@ int main(int argc, char *argv[]) {
     remote.sin_port = htons(DEFAULT_PORT);
     inet_aton(macIp, &remote.sin_addr);
 
+    bool screenOn = true;
+    bool screenToggleLatched = false; // one toggle per L3+R3 hold, not one per frame
     uint16_t seq = 0;
     while (appletMainLoop()) {
         padUpdate(&pad);
         u64 held = padGetButtons(&pad);
         if ((held & HidNpadButton_Plus) && (held & HidNpadButton_Minus)) break;
+
+        bool bothSticksHeld = (held & HidNpadButton_StickL) && (held & HidNpadButton_StickR);
+        if (bothSticksHeld && !screenToggleLatched) {
+            screenToggleLatched = true;
+            if (screenOn) {
+                lblSwitchBacklightOff(0);
+            } else {
+                lblSwitchBacklightOn(0);
+            }
+            screenOn = !screenOn;
+        } else if (!bothSticksHeld) {
+            screenToggleLatched = false;
+        }
 
         HidAnalogStickState lStick = padGetStickPos(&pad, 0);
         HidAnalogStickState rStick = padGetStickPos(&pad, 1);
@@ -266,6 +283,8 @@ int main(int argc, char *argv[]) {
     }
 
 cleanup:
+    lblSwitchBacklightOn(0); // never leave the console dark on the way out
+    lblExit();
     close(sock);
     socketExit();
     consoleExit(NULL);
