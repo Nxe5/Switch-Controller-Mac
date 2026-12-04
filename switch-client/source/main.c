@@ -174,7 +174,7 @@ static void printNumpad(const TouchButton buttons[NUMPAD_COUNT], int row) {
 
 // Returns the value of a newly-tapped button (edge-triggered: a finger held
 // down doesn't repeat-fire), or -100 when nothing was just tapped.
-static int pollNumpadTap(const TouchButton buttons[NUMPAD_COUNT], bool *wasTouching) {
+static int pollTouchTap(const TouchButton *buttons, int count, bool *wasTouching) {
     HidTouchScreenState state = {0};
     bool touching = hidGetTouchScreenStates(&state, 1) > 0 && state.count > 0;
 
@@ -182,7 +182,7 @@ static int pollNumpadTap(const TouchButton buttons[NUMPAD_COUNT], bool *wasTouch
     if (touching && !*wasTouching) {
         s32 x = state.touches[0].x;
         s32 y = state.touches[0].y;
-        for (int i = 0; i < NUMPAD_COUNT; i++) {
+        for (int i = 0; i < count; i++) {
             const TouchButton *b = &buttons[i];
             if (x >= b->x0 && x < b->x1 && y >= b->y0 && y < b->y1) {
                 result = b->value;
@@ -193,6 +193,13 @@ static int pollNumpadTap(const TouchButton buttons[NUMPAD_COUNT], bool *wasTouch
     *wasTouching = touching;
     return result;
 }
+
+// Single tap target for the streaming screen: touch it to disconnect, the
+// same as holding +/- together, for players who'd rather not reach both
+// shoulder-area buttons mid-game.
+static const TouchButton kDisconnectButton = {
+    .x0 = 1040, .y0 = 20, .x1 = 1260, .y1 = 80, .label = "Disconnect", .value = 1,
+};
 
 // Broadcasts Hello packets to ipAddress:DEFAULT_PORT until the Mac receiver acknowledges
 // the pairing code, or the player cancels with B.
@@ -285,7 +292,7 @@ int main(int argc, char *argv[]) {
         if (kDown & HidNpadButton_Left && currentBlock > 0) currentBlock--;
         if (kDown & HidNpadButton_A) break;
 
-        int tap = pollNumpadTap(numpad, &wasTouching);
+        int tap = pollTouchTap(numpad, NUMPAD_COUNT, &wasTouching);
         if (tap >= 0) {
             // Typing a fresh digit replaces the block; typing again appends,
             // like a normal numeric keypad (1, then 9, then 2 -> 192).
@@ -342,7 +349,7 @@ int main(int argc, char *argv[]) {
 
         // A PIN-style numpad: tapping a digit sets it and auto-advances,
         // same as typing a PIN on a phone.
-        int tap = pollNumpadTap(numpad, &wasTouching);
+        int tap = pollTouchTap(numpad, NUMPAD_COUNT, &wasTouching);
         if (tap >= 0) {
             codeDigits[currentDigit] = (u8)tap;
             if (currentDigit < 3) currentDigit++;
@@ -367,7 +374,8 @@ int main(int argc, char *argv[]) {
         goto cleanup;
     }
 
-    printf("\x1b[20;1HPaired. Streaming input, press +/- together to quit.");
+    printf("\x1b[20;1HPaired. Streaming input, press +/- together or tap Disconnect to quit.");
+    printf("\x1b[1;47H[ Disconnect ]");
     consoleUpdate(NULL);
 
     struct sockaddr_in remote;
@@ -376,11 +384,13 @@ int main(int argc, char *argv[]) {
     remote.sin_port = htons(DEFAULT_PORT);
     inet_aton(macIp, &remote.sin_addr);
 
+    wasTouching = false; // fresh edge-detection state for this screen
     uint16_t seq = 0;
     while (appletMainLoop()) {
         padUpdate(&pad);
         u64 held = padGetButtons(&pad);
         if ((held & HidNpadButton_Plus) && (held & HidNpadButton_Minus)) break;
+        if (pollTouchTap(&kDisconnectButton, 1, &wasTouching) == 1) break;
 
         HidAnalogStickState lStick = padGetStickPos(&pad, 0);
         HidAnalogStickState rStick = padGetStickPos(&pad, 1);
