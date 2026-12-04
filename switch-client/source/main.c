@@ -201,6 +201,15 @@ static const TouchButton kDisconnectButton = {
     .x0 = 1040, .y0 = 20, .x1 = 1260, .y1 = 80, .label = "Disconnect", .value = 1,
 };
 
+// Turns the screen off to save battery once the player's just using the
+// handheld as a controller (e.g. the game is on a Mac display). This is the
+// LCD backlight directly (lbl service), not sleep - input keeps streaming
+// the whole time. Touching anywhere wakes it back up, since a precise
+// button target isn't visible once the backlight is off.
+static const TouchButton kScreenOffButton = {
+    .x0 = 800, .y0 = 20, .x1 = 1020, .y1 = 80, .label = "Screen Off", .value = 1,
+};
+
 // Broadcasts Hello packets to ipAddress:DEFAULT_PORT until the Mac receiver acknowledges
 // the pairing code, or the player cancels with B.
 static int pairWithReceiver(int sock, const char *ipAddress, const char *code) {
@@ -243,6 +252,7 @@ int main(int argc, char *argv[]) {
     padInitializeDefault(&pad);
     hidInitializeTouchScreen();
     appletSetScreenShotPermission(0);
+    lblInitialize();
 
     u8 ipBlocks[4] = { 192, 168, 1, 255 };
     u8 currentBlock = 0;
@@ -375,7 +385,7 @@ int main(int argc, char *argv[]) {
     }
 
     printf("\x1b[20;1HPaired. Streaming input, press +/- together or tap Disconnect to quit.");
-    printf("\x1b[1;47H[ Disconnect ]");
+    printf("\x1b[1;37H[ Screen Off ]  [ Disconnect ]");
     consoleUpdate(NULL);
 
     struct sockaddr_in remote;
@@ -385,12 +395,37 @@ int main(int argc, char *argv[]) {
     inet_aton(macIp, &remote.sin_addr);
 
     wasTouching = false; // fresh edge-detection state for this screen
+    bool screenOn = true;
     uint16_t seq = 0;
     while (appletMainLoop()) {
         padUpdate(&pad);
         u64 held = padGetButtons(&pad);
         if ((held & HidNpadButton_Plus) && (held & HidNpadButton_Minus)) break;
-        if (pollTouchTap(&kDisconnectButton, 1, &wasTouching) == 1) break;
+
+        // One touch read per frame, checked against exactly one target, so a
+        // single tap can't be "seen" by more than one button this frame.
+        HidTouchScreenState touch = {0};
+        bool touching = hidGetTouchScreenStates(&touch, 1) > 0 && touch.count > 0;
+        bool tapped = touching && !wasTouching;
+        wasTouching = touching;
+
+        if (tapped) {
+            if (!screenOn) {
+                lblSwitchBacklightOn(0);
+                screenOn = true;
+            } else {
+                s32 x = touch.touches[0].x, y = touch.touches[0].y;
+                bool hitDisconnect = x >= kDisconnectButton.x0 && x < kDisconnectButton.x1 &&
+                                      y >= kDisconnectButton.y0 && y < kDisconnectButton.y1;
+                bool hitScreenOff = x >= kScreenOffButton.x0 && x < kScreenOffButton.x1 &&
+                                     y >= kScreenOffButton.y0 && y < kScreenOffButton.y1;
+                if (hitDisconnect) break;
+                if (hitScreenOff) {
+                    lblSwitchBacklightOff(0);
+                    screenOn = false;
+                }
+            }
+        }
 
         HidAnalogStickState lStick = padGetStickPos(&pad, 0);
         HidAnalogStickState rStick = padGetStickPos(&pad, 1);
@@ -404,6 +439,8 @@ int main(int argc, char *argv[]) {
     }
 
 cleanup:
+    lblSwitchBacklightOn(0); // never leave the console dark on the way out
+    lblExit();
     close(sock);
     socketExit();
     consoleExit(NULL);
