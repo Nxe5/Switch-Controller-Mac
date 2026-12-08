@@ -7,21 +7,20 @@ and responded to live input).
 
 ## How it works
 
+As of [OpenJoystickDriver](https://gitlab.com/xte/openjoystickdriver/OpenJoystickDriver)
+(OJD) **0.7.0+**, OJD listens for the Switch directly — no Mac-side receiver required:
+
 ```
-Switch Lite (homebrew)  --Wi-Fi/UDP-->  mac-receiver  --OJD SDK Endpoint-->  virtual gamepad
-switch-client/                          mac-receiver/                       any Mac app/game
-                                              ^
-                                        mac-app/ (optional)
-                                     SwiftUI status/visualization
+Switch Lite (homebrew)  --Wi-Fi/UDP-->  OpenJoystickDriver  -->  virtual gamepad
+switch-client/                          (Network Controller)     any Mac app/game
 ```
 
 - **`switch-client/`** — a libnx homebrew app. Reads buttons/sticks each frame and streams
-  a full-state UDP packet to the Mac (see [Protocol](#protocol) below).
-- **`mac-receiver/`** — a Rust program. Decodes those packets, applies a stuck-button
-  watchdog, and forwards live state into OpenJoystickDriver's virtual gamepad feed.
-- **`mac-app/`** — a SwiftUI menu-bar app that runs `mac-receiver` as a subprocess and
-  shows live connection/button/stick status. Optional — `mac-receiver` works standalone
-  from the command line.
+  a full-state UDP packet to the Mac (see [Protocol](#protocol) below). Unchanged —
+  OJD's native listener speaks the exact same wire format.
+- **`mac-receiver/`** and **`mac-app/`** — our original Rust/SwiftUI bridge, kept in the
+  repo as an optional fallback (see [Legacy bridge](#legacy-bridge-mac-receiver--mac-app)).
+  Not needed for normal use anymore.
 
 ## Why OpenJoystickDriver
 
@@ -30,77 +29,67 @@ Apple has granted that app's developer a restricted entitlement
 (`com.apple.developer.hid.virtual.device`) after manual review. We don't have that
 entitlement, and getting one just to reinvent what already exists isn't worth it.
 
-[OpenJoystickDriver](https://github.com/OpenJoystickDriver/OpenJoystickDriver) (OJD) is a
-signed, notarized, open-source app whose maintainer already has that entitlement. It
-exposes a public local SDK Endpoint (a Unix socket) specifically so other programs can
-feed it input and get a real virtual gamepad out the other end — exactly what
-`ojd virtual feed` does from the CLI, and what our `mac-receiver` does programmatically.
+OJD is a signed, notarized, open-source app whose maintainer already has that
+entitlement, and — as of 0.7.0 — a built-in **Network Controller** listener that speaks
+our exact wire protocol (OJD's maintainer modeled it on our documented format; this
+repository has no license, so OJD shares no code with it, only the protocol shape).
 
-**OJD is a dependency, not a replacement for anything here.** Everything in this repo —
-the wire protocol, pairing, watchdog, the Switch homebrew app, the Rust receiver, the
-SwiftUI UI — is our own code. OJD just supplies the one piece macOS won't let us build
-ourselves.
+> [!NOTE]
+> OpenJoystickDriver moved from GitHub to GitLab in early December 2026 after GitHub
+> suspended the maintainer's account without explanation. Use the GitLab links below —
+> old GitHub links/issue numbers no longer resolve.
 
-### A bug we found, and the fix
+### A bug we hit before, now fixed
 
 Earlier OJD builds (0.6.0-alpha.3 through 0.6.0) had a bug where a software-driven virtual
 gamepad feed would connect and be listed by consumers (`GCController`, raw HID) but never
-actually deliver live input values — confirmed with a raw `IOHIDManager` probe,
-independent of our own code. Filed as
-[OpenJoystickDriver#86](https://github.com/OpenJoystickDriver/OpenJoystickDriver/issues/86);
-fixed as of **0.6.2**. If input seems "connected but frozen" in a game, check your OJD
-version first.
-
-### What's coming: native support
-
-The OJD maintainer built a `NetworkController` feature matching our exact wire protocol
-(same magic bytes, packet sizes, port, pairing scheme — see
-[OpenJoystickDriver#87](https://github.com/OpenJoystickDriver/OpenJoystickDriver/issues/87)
-and their [`docs/sdk/network-controller.md`](https://github.com/OpenJoystickDriver/OpenJoystickDriver/blob/main/docs/sdk/network-controller.md)),
-slated for their `0.7.0` release. Once that ships, OJD can listen for the Switch's UDP
-packets directly — `switch-client/` would work completely unchanged, and `mac-receiver`
-becomes optional for the core gamepad path. Not available yet; `0.7.0` hasn't been tagged.
+actually deliver live input values. Fixed as of **0.6.2**. Not relevant to the native
+Network Controller path below, but still worth knowing if you fall back to the legacy
+bridge on an older OJD build.
 
 ## Status
 
 | Piece | State |
 | --- | --- |
 | Wire protocol (`mac-receiver/src/protocol.rs`) | Done, unit tested |
-| Mac receiver + OJD feed client (`mac-receiver/`) | **Confirmed working on real hardware and in a real game** |
 | Switch homebrew client (`switch-client/`) | **Confirmed working on real hardware** — all buttons, both sticks, pairing |
-| SwiftUI menu-bar app (`mac-app/`) | Working (view-only: status + live visualization, no remapping yet) |
+| OJD Network Controller (native, 0.7.0+) | **Primary path** — no Mac-side build required |
+| Legacy Mac receiver + OJD feed client (`mac-receiver/`) | Kept as a fallback, still functional |
+| Legacy SwiftUI menu-bar app (`mac-app/`) | Kept as a fallback (view-only: status + live visualization, no remapping yet) |
 | Touchscreen-as-trackpad | Not implemented |
 | Remapping / stick calibration UI | Not implemented |
 
 ## Setup
 
-### 1. Install OpenJoystickDriver
+### 1. Install OpenJoystickDriver 0.7.1+
 
 Download the latest signed release from
-[OpenJoystickDriver's releases](https://github.com/OpenJoystickDriver/OpenJoystickDriver/releases)
-(0.6.2 or later — earlier builds have the bug above). Launch it once, then in its main
-window's **Access** sidebar area:
+[OJD's GitLab releases](https://gitlab.com/xte/openjoystickdriver/OpenJoystickDriver/-/releases)
+(0.7.1 or later — earlier than 0.7.0 doesn't have the Network Controller listener; 0.6.2+
+is required if you fall back to the legacy bridge instead).
 
-1. Turn on the **Local endpoint**.
-2. Under **Tokens**, create one (name it anything, e.g. `switch-lite`, grant it the
-   **Control** scope). Copy the token — it's shown only once.
+### 2. Enable the Network Controller listener
 
-If you installed OJD's command-line tool too, you can do this via `ojd access enable` and
-`ojd access grant --token switch-lite --scope control` instead.
-
-### 2. Build and run the Mac receiver
+It's off by default. Either through the app's settings, or via the `ojd` CLI:
 
 ```sh
-cd mac-receiver
-cargo build
-export OJD_TOKEN=ojd_...   # the token from step 1
-cargo run --bin mac-receiver -- --print --feed
+ojd network-controller enable
+ojd network-controller status      # shows the UDP port and the 4-digit pairing code
 ```
 
-It prints a UDP port (default 58123) and a random 4-digit pairing code — you'll enter
-both on the Switch.
+Note the **port** (default `58123`) and the **pairing code** — you'll enter both on the
+Switch. Run `ojd network-controller regenerate-code` any time to rotate the code, which
+unpairs whatever was previously connected.
 
-### 3. Build and run the Switch client
+### 3. Find your Mac's local IP
+
+```sh
+ipconfig getifaddr en0   # Wi-Fi; try en1/en0 depending on your setup
+```
+
+Or System Settings -> Wi-Fi -> Details -> TCP/IP. You'll enter this on the Switch too.
+
+### 4. Build and run the Switch client
 
 Needs [devkitPro](https://devkitpro.org/) with the `switch-dev` package group, and a
 homebrew-enabled Switch (Atmosphère + hbmenu).
@@ -116,14 +105,54 @@ from hbmenu.
 
 - **Setup screens**: D-pad left/right selects an IP octet or pairing-code digit, up/down
   changes it — hold up/down to speed through the full range instead of one tick at a time.
-  Enter the Mac's local IP first, then the pairing code the receiver printed.
+  Enter the Mac's local IP first (step 3), then the pairing code from step 2.
 - **While streaming**: press `+` and `-` together to disconnect. Hold **L3+R3** (click
   both sticks) together to toggle the screen off/on — the LCD backlight only, not sleep,
   so input keeps streaming the whole time; useful once you're not looking at the handheld's
   own screen anymore. (Note: L3+R3 still reaches the game as pressed in that same instant.)
 
-Once paired, any app reading `GCController` or raw HID gamepads — Steam, `GCController`
--based games, nxnative (tested directly) — should see it as a real connected controller.
+Once paired, OJD exposes a virtual gamepad immediately — any app reading `GCController` or
+raw HID gamepads (Steam, `GCController`-based games, nxnative, tested directly) sees it as
+a real connected controller. No Mac-side process needs to be running beyond OJD itself.
+
+### Limits (enforced by OJD's listener)
+
+- Only accepts senders on private/local addresses (LAN, link-local, loopback) — this is a
+  local-network feature, not internet-facing.
+- 5 wrong pairing-code attempts in 60 seconds triggers a lockout window.
+- 250ms of silence from the paired sender releases every input, so a dropped Wi-Fi
+  connection never leaves a button stuck in-game.
+- A new pairing code immediately unpairs the previous sender.
+
+## Legacy bridge: `mac-receiver` + `mac-app`
+
+Our original approach, before OJD supported the Network Controller natively. Still works,
+and is a useful fallback if you ever need the extra visualization UI or hit a regression
+in OJD's native listener.
+
+### Install OJD and grant SDK Endpoint access
+
+Launch OJD once, then in its main window's **Access** sidebar area:
+
+1. Turn on the **Local endpoint**.
+2. Under **Tokens**, create one (name it anything, e.g. `switch-lite`, grant it the
+   **Control** scope). Copy the token — it's shown only once.
+
+Or via CLI: `ojd access enable` and `ojd access grant --token switch-lite --scope control`.
+
+### Build and run the Mac receiver
+
+```sh
+cd mac-receiver
+cargo build
+export OJD_TOKEN=ojd_...   # the token from the step above
+cargo run --bin mac-receiver -- --print --feed
+```
+
+It prints a UDP port (default 58123) and a random 4-digit pairing code — enter both on the
+Switch exactly as in the native setup above. Build and run `switch-client/` the same way
+described in step 4 above — the NRO doesn't know or care whether it's talking to OJD
+natively or to `mac-receiver`.
 
 ### Optional: the menu-bar app
 
@@ -157,20 +186,18 @@ layout. Short version:
 - **State** (Switch -> Mac, 14 bytes): the *entire* controller state every tick (buttons
   bitmask + both sticks), not per-button deltas. A dropped packet just means the next one
   re-asserts the truth, so nothing can get stuck held down.
-- The Mac receiver has a 250ms watchdog: no packets for that long and it zeroes every
-  input, so a lost Wi-Fi connection never leaves a button stuck in-game.
-- `mac-receiver` also only forwards a `Frame` to OJD immediately on state change (plus a
-  periodic keepalive), so a button tap shorter than the keepalive interval is never missed.
+- Both OJD's native listener and `mac-receiver` apply a 250ms watchdog: no packets for
+  that long and every input is zeroed, so a lost Wi-Fi connection never leaves a button
+  stuck in-game.
 
 ## Not yet built
 
 - **Touchscreen-as-trackpad.** Doesn't need OJD at all — moving the system cursor only
-  needs Accessibility permission (`CGEventPost`), so this would be a separate addition to
-  `mac-receiver` and a new packet type, not a gamepad feature.
+  needs Accessibility permission (`CGEventPost`), so this would be a separate addition and
+  a new packet type, not a gamepad feature.
 - **Remapping and stick calibration UI**, in `mac-app`.
-- **Rumble pass-through** — OJD already sends us `RumbleCommand` events when a game
-  rumbles the pad; we don't forward them to the Switch's own HD rumble hardware yet.
+- **Rumble pass-through** — OJD already sends `RumbleCommand` events when a game rumbles
+  the pad; we don't forward them to the Switch's own HD rumble hardware yet.
 - **Linux port** — would be simpler than the Mac story: Linux's `uinput` lets any
   permitted process create a virtual input device directly, no entitlement needed. The
-  Switch-side app and wire protocol would carry over unchanged; only `mac-receiver`'s
-  `ojd.rs` would be swapped for a `uinput`-based backend.
+  Switch-side app and wire protocol would carry over unchanged.
