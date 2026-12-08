@@ -44,6 +44,18 @@ enum {
 
 static PadState pad;
 
+// Set from the applet hook callback when the console wakes from sleep. Wi-Fi gets torn
+// down during sleep, so the streaming loop has to notice this and re-pair - otherwise it
+// just keeps sending into a dead socket until the player force-quits and relaunches.
+static volatile bool s_needsReconnect = false;
+
+static void onAppletHook(AppletHookType hook, void *param) {
+    (void)param;
+    if (hook == AppletHookType_OnResume) {
+        s_needsReconnect = true;
+    }
+}
+
 // Mirrors ControllerState::encode() in protocol.rs byte-for-byte.
 static void encodeState(uint8_t out[14], uint16_t seq, uint16_t buttons,
                          int16_t lx, int16_t ly, int16_t rx, int16_t ry) {
@@ -185,6 +197,9 @@ int main(int argc, char *argv[]) {
     appletSetScreenShotPermission(0);
     lblInitialize();
 
+    AppletHookCookie appletHookCookie;
+    appletHook(&appletHookCookie, onAppletHook, NULL);
+
     u8 ipBlocks[4] = { 192, 168, 1, 255 };
     u8 currentBlock = 0;
     u8 codeDigits[4] = { 0, 0, 0, 0 };
@@ -287,6 +302,30 @@ int main(int argc, char *argv[]) {
     bool screenToggleLatched = false; // one toggle per L3+R3 hold, not one per frame
     uint16_t seq = 0;
     while (appletMainLoop()) {
+        if (s_needsReconnect) {
+            s_needsReconnect = false;
+
+            // Sleep tears down Wi-Fi; the old socket's local port/route is no longer
+            // valid, so re-pairing needs a fresh socket, not just a fresh Hello.
+            close(sock);
+            sock = socket(AF_INET, SOCK_DGRAM, 0);
+
+            printf("\x1b[16;1HWoke from sleep, reconnecting...                              ");
+            printf("\x1b[17;1H                                                               ");
+            consoleUpdate(NULL);
+
+            if (pairWithReceiver(sock, macIp, code) != 0) {
+                printf("\x1b[16;1HReconnect failed or cancelled. Restart the app to retry.");
+                consoleUpdate(NULL);
+                svcSleepThread(3000000000ULL);
+                break;
+            }
+
+            printf("\x1b[16;1HPaired. Streaming input, press +/- together to quit.         ");
+            printf("\x1b[17;1HHold L3+R3 (press both sticks) to toggle the screen off/on.");
+            consoleUpdate(NULL);
+        }
+
         padUpdate(&pad);
         u64 held = padGetButtons(&pad);
         if ((held & HidNpadButton_Plus) && (held & HidNpadButton_Minus)) break;
@@ -316,6 +355,7 @@ int main(int argc, char *argv[]) {
     }
 
 cleanup:
+    appletUnhook(&appletHookCookie);
     lblSwitchBacklightOn(0); // never leave the console dark on the way out
     lblExit();
     close(sock);
