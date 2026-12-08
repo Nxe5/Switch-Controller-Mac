@@ -21,6 +21,7 @@
 #define DEFAULT_PORT 58123
 #define HELLO_RETRY_MS 500
 #define HELLO_TIMEOUT_S 30
+#define CONFIG_PATH "sdmc:/switch/switch-lite-controller.cfg"
 
 enum {
     BTN_UP    = 1 << 0,
@@ -93,6 +94,34 @@ typedef struct {
     u64 lastTick;
 } RepeatState;
 
+// Loads the IP/code used on the last successful pairing, if any. Leaves ipBlocks and
+// codeDigits untouched (caller's defaults stand) when there's no saved file or it's
+// malformed - a corrupt or missing config is never fatal here.
+static void loadLastConnection(u8 ipBlocks[4], u8 codeDigits[4]) {
+    FILE *f = fopen(CONFIG_PATH, "r");
+    if (!f) return;
+
+    u8 ip[4], code[4];
+    int n = fscanf(f, "%hhu.%hhu.%hhu.%hhu %1hhu%1hhu%1hhu%1hhu",
+                    &ip[0], &ip[1], &ip[2], &ip[3],
+                    &code[0], &code[1], &code[2], &code[3]);
+    fclose(f);
+    if (n != 8) return;
+
+    memcpy(ipBlocks, ip, sizeof(ip));
+    memcpy(codeDigits, code, sizeof(code));
+}
+
+// Persists the IP/code that just paired successfully, so the next launch defaults to it.
+static void saveLastConnection(const u8 ipBlocks[4], const u8 codeDigits[4]) {
+    FILE *f = fopen(CONFIG_PATH, "w");
+    if (!f) return;
+    fprintf(f, "%d.%d.%d.%d %d%d%d%d\n",
+            ipBlocks[0], ipBlocks[1], ipBlocks[2], ipBlocks[3],
+            codeDigits[0], codeDigits[1], codeDigits[2], codeDigits[3]);
+    fclose(f);
+}
+
 static bool repeatTick(RepeatState *rs, bool held, bool down) {
     u64 now = armGetSystemTick();
     if (down) {
@@ -161,11 +190,13 @@ int main(int argc, char *argv[]) {
     u8 codeDigits[4] = { 0, 0, 0, 0 };
     u8 currentDigit = 0;
 
+    loadLastConnection(ipBlocks, codeDigits);
+
     printf("\x1b[1;1H|------------------------------------------------|");
     printf("\x1b[2;1H|   Switch Lite -> Mac Controller Bridge         |");
     printf("\x1b[3;1H|------------------------------------------------|");
     printf("\x1b[5;1HEnter your Mac's local IP address below.");
-    printf("\x1b[6;1HDPAD left/right selects a block, up/down changes it (hold to speed up).");
+    printf("\x1b[6;1HDPAD left/right selects a block, up/down changes it (hold to speed up). Defaults to last used.");
 
     int sock = socket(AF_INET, SOCK_DGRAM, 0);
 
@@ -239,6 +270,8 @@ int main(int argc, char *argv[]) {
         svcSleepThread(3000000000ULL);
         goto cleanup;
     }
+
+    saveLastConnection(ipBlocks, codeDigits);
 
     printf("\x1b[16;1HPaired. Streaming input, press +/- together to quit.");
     printf("\x1b[17;1HHold L3+R3 (press both sticks) to toggle the screen off/on.");
