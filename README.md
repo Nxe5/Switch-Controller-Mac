@@ -54,6 +54,7 @@ bridge on an older OJD build.
 | Wire protocol (`mac-receiver/src/protocol.rs`) | Done, unit tested |
 | Switch homebrew client (`switch-client/`) | **Confirmed working on real hardware** — all buttons, both sticks, pairing |
 | Remembers last-used IP/code (`switch-client/`) | Done — saved on successful pairing, prefilled next launch |
+| Auto-reconnect after console sleep (`switch-client/`) | Done — re-pairs automatically on wake, no restart needed |
 | OJD Network Controller (native, 0.7.0+) | **Primary path** — no Mac-side build required |
 | Legacy Mac receiver + OJD feed client (`mac-receiver/`) | Kept as a fallback, still functional |
 | Legacy SwiftUI menu-bar app (`mac-app/`) | Kept as a fallback (view-only: status + live visualization, no remapping yet) |
@@ -114,6 +115,10 @@ from hbmenu.
   both sticks) together to toggle the screen off/on — the LCD backlight only, not sleep,
   so input keeps streaming the whole time; useful once you're not looking at the handheld's
   own screen anymore. (Note: L3+R3 still reaches the game as pressed in that same instant.)
+- **Console sleep**: if the Switch itself goes to sleep (not the backlight toggle above)
+  and wakes back up, the client detects the wake event, tears down the now-dead socket,
+  and automatically re-pairs with the same IP/code — no restart needed. You'll briefly see
+  "Woke from sleep, reconnecting..." on screen while it does.
 
 Once paired, OJD exposes a virtual gamepad immediately — any app reading `GCController` or
 raw HID gamepads (Steam, `GCController`-based games, nxnative, tested directly) sees it as
