@@ -53,6 +53,7 @@ bridge on an older OJD build.
 | --- | --- |
 | Wire protocol (`mac-receiver/src/protocol.rs`) | Done, unit tested |
 | Switch homebrew client (`switch-client/`) | **Confirmed working on real hardware** — all buttons, both sticks, pairing |
+| Remembers last-used IP/code (`switch-client/`) | Done — saved on successful pairing, prefilled next launch |
 | OJD Network Controller (native, 0.7.0+) | **Primary path** — no Mac-side build required |
 | Legacy Mac receiver + OJD feed client (`mac-receiver/`) | Kept as a fallback, still functional |
 | Legacy SwiftUI menu-bar app (`mac-app/`) | Kept as a fallback (view-only: status + live visualization, no remapping yet) |
@@ -105,7 +106,10 @@ from hbmenu.
 
 - **Setup screens**: D-pad left/right selects an IP octet or pairing-code digit, up/down
   changes it — hold up/down to speed through the full range instead of one tick at a time.
-  Enter the Mac's local IP first (step 3), then the pairing code from step 2.
+  Enter the Mac's local IP first (step 3), then the pairing code from step 2. After your
+  first successful pairing, both screens default to the IP/code that worked last time
+  (saved to `sdmc:/switch/switch-lite-controller.cfg`), so most launches just need you to
+  confirm through both screens rather than re-enter everything.
 - **While streaming**: press `+` and `-` together to disconnect. Hold **L3+R3** (click
   both sticks) together to toggle the screen off/on — the LCD backlight only, not sleep,
   so input keeps streaming the whole time; useful once you're not looking at the handheld's
